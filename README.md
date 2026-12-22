@@ -10,6 +10,8 @@
 npm install phaser phaser4-adapter-wechat
 ```
 
+包内已提供 ESM 和 CommonJS 两种构建产物：`import` 会解析到 ESM 文件，`require` 会解析到 CommonJS 文件。适配器主入口只导出 API，不会自动修改全局对象。
+
 Phaser 加载模块时会读取浏览器全局对象，因此必须先安装适配器。`/auto` 入口会在 Phaser 导入前自动完成安装：
 
 ```js
@@ -32,6 +34,20 @@ const game = new Phaser.Game({
 })
 ```
 
+在 CommonJS 项目中可用 `require` 加载自动安装入口：
+
+```js
+require('phaser4-adapter-wechat/auto')
+const Phaser = require('phaser')
+```
+
+如需手动控制安装时机，也可使用主入口：
+
+```js
+import { installAdapter } from 'phaser4-adapter-wechat'
+installAdapter()
+```
+
 请将适配器和 Phaser 一起打包到微信小游戏项目中。本项目不包含 Phaser，也不提供微信小游戏构建流程。请选择目标微信客户端支持的渲染器；WebGL 和 Canvas 的可用性取决于客户端及其 Canvas API。
 
 `installAdapter({ wx, globalObject, canvas })` 支持显式传入平台对象，适用于打包器、测试环境或未直接暴露相关全局对象的运行环境。不传入 `wx` 时会使用 `globalThis.wx`。函数返回已安装的 `window`、`document`、`canvas`、`navigator` 和 `wx` 对象。
@@ -43,5 +59,9 @@ const game = new Phaser.Game({
 ## 开发与测试
 
 ```sh
+npm install
+npm run build
 npm test
 ```
+
+`npm run build` 会在 `dist/` 下生成 `index.mjs`、`index.cjs`、`auto.mjs` 和 `auto.cjs`。发布 npm 包时会自动执行构建。

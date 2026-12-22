@@ -3,13 +3,32 @@
   "version": "0.1.0",
   "description": "Phaser 4.3 微信小游戏平台适配器",
   "type": "module",
-  "main": "./src/index.js",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
   "exports": {
-    ".": "./src/index.js",
-    "./auto": "./src/auto.js"
+    ".": {
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs",
+      "default": "./dist/index.mjs"
+    },
+    "./auto": {
+      "import": "./dist/auto.mjs",
+      "require": "./dist/auto.cjs",
+      "default": "./dist/auto.mjs"
+    }
   },
+  "files": [
+    "dist/",
+    "README.md"
+  ],
+  "sideEffects": [
+    "./dist/auto.mjs",
+    "./dist/auto.cjs"
+  ],
   "scripts": {
-    "test": "node --test"
+    "build": "node ./scripts/build.js",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test"
   },
   "keywords": [
     "phaser",
@@ -17,5 +36,8 @@
     "minigame",
     "adapter"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
 }
