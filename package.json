@@ -4,17 +4,17 @@
   "description": "Phaser 4.3 微信小游戏平台适配器",
   "type": "module",
   "main": "./dist/index.cjs",
-  "module": "./dist/index.mjs",
+  "module": "./dist/index.js",
   "exports": {
     ".": {
-      "import": "./dist/index.mjs",
+      "import": "./dist/index.js",
       "require": "./dist/index.cjs",
-      "default": "./dist/index.mjs"
+      "default": "./dist/index.js"
     },
     "./auto": {
-      "import": "./dist/auto.mjs",
+      "import": "./dist/auto.js",
       "require": "./dist/auto.cjs",
-      "default": "./dist/auto.mjs"
+      "default": "./dist/auto.js"
     }
   },
   "files": [
@@ -22,7 +22,7 @@
     "README.md"
   ],
   "sideEffects": [
-    "./dist/auto.mjs",
+    "./dist/auto.js",
     "./dist/auto.cjs"
   ],
   "scripts": {

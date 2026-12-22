@@ -14,12 +14,11 @@ const commonOptions = {
   target: ['es2018']
 }
 
-// 分别生成 ESM 和 CommonJS，供微信开发者工具按 import / require 入口选择。
+// ESM 使用开发者工具常见的 .js 后缀，CommonJS 使用 .cjs 避免与 ESM 混淆。
 await Promise.all([
   build({
     ...commonOptions,
-    format: 'esm',
-    outExtension: { '.js': '.mjs' }
+    format: 'esm'
   }),
   build({
     ...commonOptions,

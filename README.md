@@ -10,7 +10,14 @@
 npm install phaser phaser4-adapter-wechat
 ```
 
-包内已提供 ESM 和 CommonJS 两种构建产物：`import` 会解析到 ESM 文件，`require` 会解析到 CommonJS 文件。适配器主入口只导出 API，不会自动修改全局对象。
+包内已提供 ESM 和 CommonJS 两种构建产物：`import` 会解析到常见的 `.js` ESM 文件，`require` 会解析到 `.cjs` CommonJS 文件。适配器主入口只导出 API，不会自动修改全局对象。
+
+微信开发者工具中也可以直接导入构建后的 JavaScript 文件：
+
+```js
+import { installAdapter } from './dist/index.js'
+installAdapter()
+```
 
 Phaser 加载模块时会读取浏览器全局对象，因此必须先安装适配器。`/auto` 入口会在 Phaser 导入前自动完成安装：
 
@@ -64,4 +71,4 @@ npm run build
 npm test
 ```
 
-`npm run build` 会在 `dist/` 下生成 `index.mjs`、`index.cjs`、`auto.mjs` 和 `auto.cjs`。发布 npm 包时会自动执行构建。
+`npm run build` 会在 `dist/` 下生成 `index.js`、`index.cjs`、`auto.js` 和 `auto.cjs`。发布 npm 包时会自动执行构建。
