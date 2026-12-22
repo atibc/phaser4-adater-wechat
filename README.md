@@ -2,7 +2,6 @@
 
 为 Phaser **4.3.x** 在微信小游戏运行提供浏览器 API 兼容层，适配 Canvas、类 DOM 元素、触摸与生命周期事件、本地存储、音频、XHR 和 WebSocket 等能力。
 
-本项目参考了 [weapp-adapter-phaser](https://github.com/liure/weapp-adapter-phaser) 的平台适配思路，并针对 Phaser 4.3 API 实现。
 
 ## 安装
 
