@@ -1,0 +1,47 @@
+# Phaser 4 微信小游戏适配器
+
+为 Phaser **4.3.x** 在微信小游戏运行提供浏览器 API 兼容层，适配 Canvas、类 DOM 元素、触摸与生命周期事件、本地存储、音频、XHR 和 WebSocket 等能力。
+
+本项目参考了 [weapp-adapter-phaser](https://github.com/liure/weapp-adapter-phaser) 的平台适配思路，并针对 Phaser 4.3 API 实现。
+
+## 安装
+
+```sh
+npm install phaser phaser4-adapter-wechat
+```
+
+Phaser 加载模块时会读取浏览器全局对象，因此必须先安装适配器。`/auto` 入口会在 Phaser 导入前自动完成安装：
+
+```js
+import 'phaser4-adapter-wechat/auto'
+import Phaser from 'phaser'
+
+const game = new Phaser.Game({
+  type: Phaser.WEBGL,
+  canvas: window.canvas,
+  width: window.innerWidth,
+  height: window.innerHeight,
+  loader: {
+    imageLoadType: 'HTMLImageElement'
+  },
+  scene: {
+    create() {
+      this.add.text(24, 24, 'Phaser 4 微信小游戏')
+    }
+  }
+})
+```
+
+请将适配器和 Phaser 一起打包到微信小游戏项目中。本项目不包含 Phaser，也不提供微信小游戏构建流程。请选择目标微信客户端支持的渲染器；WebGL 和 Canvas 的可用性取决于客户端及其 Canvas API。
+
+`installAdapter({ wx, globalObject, canvas })` 支持显式传入平台对象，适用于打包器、测试环境或未直接暴露相关全局对象的运行环境。不传入 `wx` 时会使用 `globalThis.wx`。函数返回已安装的 `window`、`document`、`canvas`、`navigator` 和 `wx` 对象。
+
+## 支持范围与限制
+
+本适配器提供常用 DOM API 兼容层，并不实现完整浏览器环境。微信小游戏不支持 DOM Element 游戏对象、同步 XHR、浏览器全屏与指针锁定、地理位置及部分浏览器媒体 API。资源 URL、服务器域名白名单和本地文件访问仍须遵循微信运行环境的规则。
+
+## 开发与测试
+
+```sh
+npm test
+```

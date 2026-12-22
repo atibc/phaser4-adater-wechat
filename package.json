@@ -1,0 +1,21 @@
+{
+  "name": "phaser4-adapter-wechat",
+  "version": "0.1.0",
+  "description": "Phaser 4.3 微信小游戏平台适配器",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./auto": "./src/auto.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "phaser",
+    "wechat",
+    "minigame",
+    "adapter"
+  ],
+  "license": "MIT"
+}
