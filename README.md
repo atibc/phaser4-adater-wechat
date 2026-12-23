@@ -58,6 +58,8 @@ installAdapter()
 
 适配器会将 WebGL1 的 `OES_vertex_array_object` 扩展映射为 Phaser 4 使用的 VAO 方法；若目标环境没有 VAO 扩展，会使用空操作回退，部分 WebGL 功能可能受限。
 
+XHR 由 `wx.request` 实现，JSON 响应会以文本形式交给 Phaser 解析。`wx.request` 不能通用地读取小游戏代码包内的任意本地文件；可通过开发服务器 URL 加载，真机使用可访问的 HTTPS 地址并配置合法域名。开发者工具中的 `localhost` 只代表开发机。
+
 `installAdapter({ wx, globalObject, canvas })` 支持显式传入平台对象，适用于打包器、测试环境或未直接暴露相关全局对象的运行环境。不传入 `wx` 时会使用 `globalThis.wx`。函数返回已安装的 `window`、`document`、`canvas`、`navigator` 和 `wx` 对象。
 
 ## 支持范围与限制

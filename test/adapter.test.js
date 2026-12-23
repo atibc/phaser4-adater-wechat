@@ -254,12 +254,35 @@ test('XHR 适配器转发请求参数和响应事件', () => {
   const request = wx.requests[0]
   assert.equal(request.url, 'https://assets.example/game.json')
   assert.equal(request.responseType, 'arraybuffer')
+  assert.equal(request.dataType, 'other')
   request.success({ data: new ArrayBuffer(2), statusCode: 200, header: { 'content-type': 'application/octet-stream' } })
 
   assert.equal(xhr.readyState, XMLHttpRequestAdapter.DONE)
   assert.equal(xhr.status, 200)
   assert.equal(xhr.response.byteLength, 2)
   assert.deepEqual(events, ['load', 'loadend'])
+})
+
+test('XHR 原样转发 JSON 路径并以文本接收响应', () => {
+  const wx = createWx()
+  const xhr = new XMLHttpRequestAdapter(wx)
+  const json = '{"layers":[{"name":"ground"}]}'
+  xhr.open('GET', '/assets/maps/map1.json')
+  xhr.responseType = 'text'
+  xhr.send()
+
+  const request = wx.requests[0]
+  assert.equal(request.url, '/assets/maps/map1.json')
+  assert.equal(request.dataType, 'text')
+  assert.equal(request.responseType, 'text')
+  request.success({ data: json, statusCode: 200, header: { 'content-type': 'application/json' } })
+  assert.equal(xhr.responseText, json)
+  assert.equal(JSON.parse(xhr.responseText).layers[0].name, 'ground')
+})
+
+test('XHR 拒绝对象 URL，避免请求到 [object Object]', () => {
+  const xhr = new XMLHttpRequestAdapter(createWx())
+  assert.throws(() => xhr.open('GET', { url: 'assets/maps/map1.json' }), /URL must be a string/)
 })
 
 test('XHR 取消请求后不会重复派发结束事件', () => {

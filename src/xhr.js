@@ -37,6 +37,9 @@ export class XMLHttpRequestAdapter extends AdapterEventTarget {
     if (async === false) {
       throw new Error('Synchronous requests are not supported by WeChat Mini Game.')
     }
+    if (typeof url !== 'string') {
+      throw new TypeError(`XMLHttpRequest URL must be a string; received ${Object.prototype.toString.call(url)}.`)
+    }
     this._method = method
     this._url = url
     this._headers = { 'content-type': 'application/x-www-form-urlencoded' }
@@ -83,6 +86,8 @@ export class XMLHttpRequestAdapter extends AdapterEventTarget {
       method: this._method,
       data,
       header: this._headers,
+      // wx.request 默认可能尝试 JSON 解析；XHR 需要保留文本响应供 Phaser 解析。
+      dataType: this.responseType === 'arraybuffer' ? 'other' : 'text',
       responseType: this.responseType === 'arraybuffer' ? 'arraybuffer' : 'text',
       timeout: this.timeout || undefined,
       success: (result) => {
