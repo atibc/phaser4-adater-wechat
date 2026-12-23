@@ -183,25 +183,79 @@ var AdapterElement = class extends AdapterEventTarget {
 
 // src/canvas.js
 var eventTargets = /* @__PURE__ */ new WeakMap();
+function defineCanvasProperty(canvas, name, value, preserveExisting = false) {
+  if (preserveExisting && name in canvas) {
+    return;
+  }
+  try {
+    Object.defineProperty(canvas, name, {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value
+    });
+  } catch (error) {
+    if (preserveExisting && name in canvas) {
+      return;
+    }
+    throw new TypeError(`\u65E0\u6CD5\u4E3A\u5FAE\u4FE1 Canvas \u5B89\u88C5 ${name} \u517C\u5BB9\u5C5E\u6027\u3002`, { cause: error });
+  }
+}
+function patchWebGLVAO(gl) {
+  if (!gl || typeof gl !== "object") {
+    return gl;
+  }
+  const methods = [
+    ["bindVertexArray", "bindVertexArrayOES", () => {
+    }],
+    ["createVertexArray", "createVertexArrayOES", () => null],
+    ["deleteVertexArray", "deleteVertexArrayOES", () => {
+    }],
+    ["isVertexArray", "isVertexArrayOES", () => false]
+  ];
+  const missingMethods = methods.filter(([name]) => typeof gl[name] !== "function");
+  if (missingMethods.length === 0) {
+    return gl;
+  }
+  const extension = typeof gl.getExtension === "function" ? gl.getExtension("OES_vertex_array_object") : null;
+  for (const [webgl2Name, extensionName, fallback] of missingMethods) {
+    const method = typeof (extension == null ? void 0 : extension[extensionName]) === "function" ? extension[extensionName].bind(extension) : fallback;
+    try {
+      Object.defineProperty(gl, webgl2Name, {
+        configurable: true,
+        writable: true,
+        value: method
+      });
+    } catch (error) {
+      throw new TypeError(`\u65E0\u6CD5\u4E3A\u5FAE\u4FE1 WebGL \u4E0A\u4E0B\u6587\u5B89\u88C5 ${webgl2Name} VAO \u517C\u5BB9\u65B9\u6CD5\u3002`, { cause: error });
+    }
+  }
+  return gl;
+}
 function decorateCanvas(canvas, width, height) {
   if (!canvas || typeof canvas !== "object" && typeof canvas !== "function") {
     throw new TypeError("wx.createCanvas() must return a canvas object.");
   }
   if (!eventTargets.has(canvas)) {
-    eventTargets.set(canvas, new AdapterEventTarget());
-    Object.assign(canvas, {
+    const target = new AdapterEventTarget();
+    eventTargets.set(canvas, target);
+    for (const [name, value] of Object.entries({
       nodeType: 1,
       nodeName: "CANVAS",
       tagName: "CANVAS",
       type: "canvas",
-      style: canvas.style || {},
+      style: {},
       className: "",
       id: "",
       parentNode: null,
-      parentElement: null,
-      addEventListener: (...args) => eventTargets.get(canvas).addEventListener(...args),
-      removeEventListener: (...args) => eventTargets.get(canvas).removeEventListener(...args),
-      dispatchEvent: (...args) => eventTargets.get(canvas).dispatchEvent(...args),
+      parentElement: null
+    })) {
+      defineCanvasProperty(canvas, name, value, true);
+    }
+    for (const [name, value] of Object.entries({
+      addEventListener: (...args) => target.addEventListener(...args),
+      removeEventListener: (...args) => target.removeEventListener(...args),
+      dispatchEvent: (...args) => target.dispatchEvent(...args),
       getBoundingClientRect: () => ({
         x: 0,
         y: 0,
@@ -212,14 +266,23 @@ function decorateCanvas(canvas, width, height) {
         right: canvas.clientWidth || canvas.width || width,
         bottom: canvas.clientHeight || canvas.height || height
       }),
-      setAttribute(name, value) {
-        this[name] = String(value);
+      setAttribute(name2, value2) {
+        this[name2] = String(value2);
       },
-      getAttribute(name) {
+      getAttribute(name2) {
         var _a;
-        return (_a = this[name]) != null ? _a : null;
+        return (_a = this[name2]) != null ? _a : null;
       }
-    });
+    })) {
+      defineCanvasProperty(canvas, name, value);
+    }
+    if (typeof canvas.getContext === "function") {
+      const getContext = canvas.getContext.bind(canvas);
+      defineCanvasProperty(canvas, "getContext", (type, ...args) => {
+        const context = getContext(type, ...args);
+        return typeof type === "string" && (/^webgl/i.test(type) || type === "experimental-webgl") ? patchWebGLVAO(context) : context;
+      });
+    }
   }
   return canvas;
 }
@@ -600,14 +663,57 @@ var noop = () => {
 };
 function getSystemInfo(wxApi) {
   var _a, _b;
-  return ((_a = wxApi.getWindowInfo) == null ? void 0 : _a.call(wxApi)) || ((_b = wxApi.getSystemInfoSync) == null ? void 0 : _b.call(wxApi)) || {};
+  const systemInfo = ((_a = wxApi.getSystemInfoSync) == null ? void 0 : _a.call(wxApi)) || {};
+  const windowInfo = ((_b = wxApi.getWindowInfo) == null ? void 0 : _b.call(wxApi)) || {};
+  return { ...systemInfo, ...windowInfo, platform: systemInfo.platform || windowInfo.platform };
 }
 function assignGlobal(target, key, value) {
   try {
     target[key] = value;
   } catch (e) {
-    Object.defineProperty(target, key, { configurable: true, writable: true, value });
   }
+  if (target[key] === value) {
+    return true;
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(target, key);
+  if (descriptor && descriptor.configurable === false) {
+    return false;
+  }
+  try {
+    Object.defineProperty(target, key, { configurable: true, writable: true, value });
+    return target[key] === value;
+  } catch (e) {
+    return false;
+  }
+}
+function installDocument(target, adapterDocument) {
+  if (assignGlobal(target, "document", adapterDocument)) {
+    return adapterDocument;
+  }
+  const existingDocument = target.document;
+  if (!existingDocument || typeof existingDocument !== "object" && typeof existingDocument !== "function") {
+    return null;
+  }
+  const existingElement = existingDocument.documentElement;
+  const documentElement = existingElement && typeof existingElement === "object" ? existingElement : adapterDocument.documentElement;
+  if (documentElement !== existingElement && !assignGlobal(existingDocument, "documentElement", documentElement)) {
+    return null;
+  }
+  for (const key of Reflect.ownKeys(adapterDocument)) {
+    const value = key === "documentElement" ? documentElement : adapterDocument[key];
+    assignGlobal(existingDocument, key, value);
+  }
+  for (const method of ["addEventListener", "removeEventListener", "dispatchEvent"]) {
+    assignGlobal(existingDocument, method, adapterDocument[method].bind(adapterDocument));
+  }
+  for (const [name, value] of Object.entries({
+    ontouchstart: null,
+    ontouchmove: null,
+    ontouchend: null
+  })) {
+    assignGlobal(documentElement, name, value);
+  }
+  return existingDocument.documentElement ? existingDocument : null;
 }
 function installProperty(target, key, descriptor) {
   try {
@@ -617,36 +723,40 @@ function installProperty(target, key, descriptor) {
   }
 }
 function installAdapter(options = {}) {
-  var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
   const root = options.globalObject || globalThis;
   const wxApi = options.wx || root.wx;
   if (!wxApi) {
     throw new Error("The WeChat Mini Game wx API is required to install this adapter.");
   }
   const runtime = root.GameGlobal || root;
-  if (runtime.__phaser4WechatAdapter) {
+  const installedAdapter = runtime.__phaser4WechatAdapter;
+  if ((_a = installedAdapter == null ? void 0 : installedAdapter.document) == null ? void 0 : _a.documentElement) {
     return runtime.__phaser4WechatAdapter;
   }
   const systemInfo = getSystemInfo(wxApi);
+  const isDevtools = systemInfo.platform === "devtools";
+  const windowHost = isDevtools && root.window && (typeof root.window === "object" || typeof root.window === "function") ? root.window : runtime;
   const dimensions = {
     width: systemInfo.windowWidth || systemInfo.screenWidth || 375,
     height: systemInfo.windowHeight || systemInfo.screenHeight || 667,
     pixelRatio: systemInfo.pixelRatio || systemInfo.devicePixelRatio || 1
   };
   dimensions.createAudio = () => new AudioElement(wxApi);
-  const gameCanvas = options.canvas || runtime.canvas || root.canvas || createCanvas(wxApi, dimensions.width, dimensions.height);
+  const gameCanvas = options.canvas || runtime.canvas || root.canvas || windowHost.canvas || createCanvas(wxApi, dimensions.width, dimensions.height);
   decorateCanvas(gameCanvas, dimensions.width, dimensions.height);
-  const document = createDocument(wxApi, dimensions);
-  document.defaultView = runtime;
+  let document = createDocument(wxApi, dimensions);
+  assignGlobal(document, "defaultView", windowHost);
+  document.elementFromPoint = () => gameCanvas;
   document.getElementById = (id) => id === gameCanvas.id ? gameCanvas : null;
   const originalQuerySelector = document.querySelector;
   document.querySelector = (selector) => selector === "canvas" || selector === `#${gameCanvas.id}` ? gameCanvas : originalQuerySelector(selector);
   document.querySelectorAll = (selector) => selector === "canvas" ? [gameCanvas] : originalQuerySelector(selector) ? [originalQuerySelector(selector)] : [];
   document.getElementsByTagName = (name) => String(name).toLowerCase() === "canvas" ? [gameCanvas] : String(name).toLowerCase() === "head" ? [document.head] : String(name).toLowerCase() === "body" ? [document.body] : [];
-  document.documentElement.ontouchstart = null;
-  document.documentElement.ontouchmove = null;
-  document.documentElement.ontouchend = null;
-  const rafHost = typeof root.requestAnimationFrame === "function" ? root : wxApi;
+  assignGlobal(document.documentElement, "ontouchstart", null);
+  assignGlobal(document.documentElement, "ontouchmove", null);
+  assignGlobal(document.documentElement, "ontouchend", null);
+  const rafHost = typeof windowHost.requestAnimationFrame === "function" ? windowHost : wxApi;
   const requestFrame = typeof rafHost.requestAnimationFrame === "function" ? rafHost.requestAnimationFrame.bind(rafHost) : (callback) => root.setTimeout(() => callback(Date.now()), 16);
   const cancelFrame = typeof rafHost.cancelAnimationFrame === "function" ? rafHost.cancelAnimationFrame.bind(rafHost) : (id) => root.clearTimeout(id);
   const navigator = {
@@ -662,7 +772,7 @@ function installAdapter(options = {}) {
       watchPosition: noop,
       clearWatch: noop
     },
-    vibrateShort: (_a = wxApi.vibrateShort) == null ? void 0 : _a.bind(wxApi)
+    vibrateShort: (_b = wxApi.vibrateShort) == null ? void 0 : _b.bind(wxApi)
   };
   const localStorage = {
     get length() {
@@ -687,11 +797,12 @@ function installAdapter(options = {}) {
       wxApi.clearStorageSync();
     }
   };
+  const timerHost = typeof windowHost.setTimeout === "function" ? windowHost : root;
   const windowProperties = {
-    window: runtime,
-    self: runtime,
-    top: runtime,
-    parent: runtime,
+    window: windowHost,
+    self: windowHost,
+    top: windowHost,
+    parent: windowHost,
     document,
     navigator,
     location: document.location,
@@ -704,7 +815,7 @@ function installAdapter(options = {}) {
     outerWidth: dimensions.width,
     outerHeight: dimensions.height,
     orientation: systemInfo.orientation === "landscape" ? 90 : 0,
-    performance: ((_b = wxApi.getPerformance) == null ? void 0 : _b.call(wxApi)) || root.performance || { now: () => Date.now() },
+    performance: ((_c = wxApi.getPerformance) == null ? void 0 : _c.call(wxApi)) || root.performance || { now: () => Date.now() },
     Image: function Image() {
       return wxApi.createImage();
     },
@@ -735,13 +846,13 @@ function installAdapter(options = {}) {
     cancelAnimationFrame: cancelFrame,
     focus: noop,
     blur: noop,
-    setTimeout: root.setTimeout.bind(root),
-    clearTimeout: root.clearTimeout.bind(root),
-    setInterval: root.setInterval.bind(root),
-    clearInterval: root.clearInterval.bind(root),
-    addEventListener: ((_c = runtime.addEventListener) == null ? void 0 : _c.bind(runtime)) || ((...args) => windowEvents.addEventListener(...args)),
-    removeEventListener: ((_d = runtime.removeEventListener) == null ? void 0 : _d.bind(runtime)) || ((...args) => windowEvents.removeEventListener(...args)),
-    dispatchEvent: ((_e = runtime.dispatchEvent) == null ? void 0 : _e.bind(runtime)) || ((...args) => windowEvents.dispatchEvent(...args))
+    setTimeout: timerHost.setTimeout.bind(timerHost),
+    clearTimeout: timerHost.clearTimeout.bind(timerHost),
+    setInterval: timerHost.setInterval.bind(timerHost),
+    clearInterval: timerHost.clearInterval.bind(timerHost),
+    addEventListener: ((_d = runtime.addEventListener) == null ? void 0 : _d.bind(runtime)) || ((...args) => windowEvents.addEventListener(...args)),
+    removeEventListener: ((_e = runtime.removeEventListener) == null ? void 0 : _e.bind(runtime)) || ((...args) => windowEvents.removeEventListener(...args)),
+    dispatchEvent: ((_f = runtime.dispatchEvent) == null ? void 0 : _f.bind(runtime)) || ((...args) => windowEvents.dispatchEvent(...args))
   };
   const windowEvents = new AdapterEventTarget();
   if (typeof wxApi.createCanvas === "function" || typeof wxApi.createOffscreenCanvas === "function") {
@@ -750,11 +861,27 @@ function installAdapter(options = {}) {
     windowProperties.WebGLRenderingContext = function WebGLRenderingContext() {
     };
   }
+  const globalTargets = [.../* @__PURE__ */ new Set([runtime, root, windowHost])];
+  let documentInstalled = false;
   for (const [key, value] of Object.entries(windowProperties)) {
-    assignGlobal(runtime, key, value);
-    if (root !== runtime) {
-      assignGlobal(root, key, value);
+    if (key === "document") {
+      let installedDocument = null;
+      for (const target of globalTargets) {
+        installedDocument = installDocument(target, installedDocument || value) || installedDocument;
+      }
+      if (installedDocument) {
+        document = installedDocument;
+        windowProperties.document = document;
+        documentInstalled = true;
+      }
+      continue;
     }
+    for (const target of globalTargets) {
+      assignGlobal(target, key, value);
+    }
+  }
+  if (!documentInstalled) {
+    throw new Error("\u65E0\u6CD5\u5B89\u88C5 document\uFF1B\u8BF7\u786E\u8BA4 GameGlobal\u3001globalThis \u6216\u5F00\u53D1\u8005\u5DE5\u5177 window \u81F3\u5C11\u4E00\u4E2A\u5B58\u5728\u53EF\u5199 document \u5BF9\u8C61\u3002");
   }
   installProperty(runtime, "innerWidth", { get: () => dimensions.width });
   installProperty(runtime, "innerHeight", { get: () => dimensions.height });
@@ -765,7 +892,7 @@ function installAdapter(options = {}) {
     touchend: "onTouchEnd",
     touchcancel: "onTouchCancel"
   })) {
-    (_f = wxApi[handler]) == null ? void 0 : _f.call(wxApi, (source) => {
+    (_g = wxApi[handler]) == null ? void 0 : _g.call(wxApi, (source) => {
       const event = new AdapterEvent(name, {
         touches: source.touches || [],
         targetTouches: source.touches || [],
@@ -779,7 +906,7 @@ function installAdapter(options = {}) {
       windowEvents.dispatchEvent(event);
     });
   }
-  (_g = wxApi.onWindowResize) == null ? void 0 : _g.call(wxApi, (result) => {
+  (_h = wxApi.onWindowResize) == null ? void 0 : _h.call(wxApi, (result) => {
     const info = result.size || result;
     dimensions.width = info.windowWidth || info.screenWidth || dimensions.width;
     dimensions.height = info.windowHeight || info.screenHeight || dimensions.height;
@@ -788,19 +915,19 @@ function installAdapter(options = {}) {
     windowEvents.dispatchEvent(event);
     document.dispatchEvent(event);
   });
-  (_h = wxApi.onShow) == null ? void 0 : _h.call(wxApi, (result) => {
+  (_i = wxApi.onShow) == null ? void 0 : _i.call(wxApi, (result) => {
     document.hidden = false;
     document.visibilityState = "visible";
     document.dispatchEvent(new AdapterEvent("visibilitychange", { detail: result }));
     windowEvents.dispatchEvent(new AdapterEvent("focus", { detail: result }));
   });
-  (_i = wxApi.onHide) == null ? void 0 : _i.call(wxApi, (result) => {
+  (_j = wxApi.onHide) == null ? void 0 : _j.call(wxApi, (result) => {
     document.hidden = true;
     document.visibilityState = "hidden";
     document.dispatchEvent(new AdapterEvent("visibilitychange", { detail: result }));
     windowEvents.dispatchEvent(new AdapterEvent("blur", { detail: result }));
   });
-  const adapter = { window: runtime, document, canvas: gameCanvas, navigator, wx: wxApi };
+  const adapter = { window: windowHost, document, canvas: gameCanvas, navigator, wx: wxApi };
   runtime.__phaser4WechatAdapter = adapter;
   runtime.__phaser4WechatAdapterInstalled = true;
   return adapter;

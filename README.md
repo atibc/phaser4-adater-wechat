@@ -57,6 +57,8 @@ installAdapter()
 
 请将适配器和 Phaser 一起打包到微信小游戏项目中。本项目不包含 Phaser，也不提供微信小游戏构建流程。请选择目标微信客户端支持的渲染器；WebGL 和 Canvas 的可用性取决于客户端及其 Canvas API。
 
+适配器会将 WebGL1 的 `OES_vertex_array_object` 扩展映射为 Phaser 4 使用的 VAO 方法；若目标环境没有 VAO 扩展，会使用空操作回退，部分 WebGL 功能可能受限。
+
 `installAdapter({ wx, globalObject, canvas })` 支持显式传入平台对象，适用于打包器、测试环境或未直接暴露相关全局对象的运行环境。不传入 `wx` 时会使用 `globalThis.wx`。函数返回已安装的 `window`、`document`、`canvas`、`navigator` 和 `wx` 对象。
 
 ## 支持范围与限制

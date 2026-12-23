@@ -17,7 +17,9 @@ const noop = () => {}
  * @returns {object} 系统与屏幕信息。
  */
 function getSystemInfo(wxApi) {
-  return wxApi.getWindowInfo?.() || wxApi.getSystemInfoSync?.() || {}
+  const systemInfo = wxApi.getSystemInfoSync?.() || {}
+  const windowInfo = wxApi.getWindowInfo?.() || {}
+  return { ...systemInfo, ...windowInfo, platform: systemInfo.platform || windowInfo.platform }
 }
 
 /**
@@ -28,8 +30,67 @@ function assignGlobal(target, key, value) {
   try {
     target[key] = value
   } catch {
-    Object.defineProperty(target, key, { configurable: true, writable: true, value })
+    // 只读宿主属性（例如微信环境中的 top）不能通过赋值覆盖。
   }
+  if (target[key] === value) {
+    return true
+  }
+
+  // 某些宿主静默忽略全局赋值；仅在属性可配置或不存在时尝试定义。
+  const descriptor = Object.getOwnPropertyDescriptor(target, key)
+  if (descriptor && descriptor.configurable === false) {
+    return false
+  }
+  try {
+    Object.defineProperty(target, key, { configurable: true, writable: true, value })
+    return target[key] === value
+  } catch {
+    // 不可扩展的全局对象可能拒绝新增属性；由调用方判断该属性是否必需。
+    return false
+  }
+}
+
+/**
+ * 微信宿主可能预先定义不可替换的 document 对象。
+ * 这种情况下保留对象身份，并将适配器需要的 DOM 接口补充到该对象上。
+ */
+function installDocument(target, adapterDocument) {
+  if (assignGlobal(target, 'document', adapterDocument)) {
+    return adapterDocument
+  }
+
+  const existingDocument = target.document
+  if (!existingDocument || (typeof existingDocument !== 'object' && typeof existingDocument !== 'function')) {
+    return null
+  }
+
+  const existingElement = existingDocument.documentElement
+  const documentElement = existingElement && typeof existingElement === 'object'
+    ? existingElement
+    : adapterDocument.documentElement
+
+  if (documentElement !== existingElement && !assignGlobal(existingDocument, 'documentElement', documentElement)) {
+    return null
+  }
+
+  for (const key of Reflect.ownKeys(adapterDocument)) {
+    const value = key === 'documentElement' ? documentElement : adapterDocument[key]
+    assignGlobal(existingDocument, key, value)
+  }
+
+  for (const method of ['addEventListener', 'removeEventListener', 'dispatchEvent']) {
+    assignGlobal(existingDocument, method, adapterDocument[method].bind(adapterDocument))
+  }
+
+  for (const [name, value] of Object.entries({
+    ontouchstart: null,
+    ontouchmove: null,
+    ontouchend: null
+  })) {
+    assignGlobal(documentElement, name, value)
+  }
+
+  return existingDocument.documentElement ? existingDocument : null
 }
 
 /** 安装 getter 等属性描述符；若宿主不允许定义则退回普通赋值。 */
@@ -61,12 +122,17 @@ export function installAdapter(options = {}) {
   }
 
   const runtime = root.GameGlobal || root
-  if (runtime.__phaser4WechatAdapter) {
+  const installedAdapter = runtime.__phaser4WechatAdapter
+  if (installedAdapter?.document?.documentElement) {
     return runtime.__phaser4WechatAdapter
   }
 
   // 尺寸统一保存在可变对象中，resize 回调更新后 window 尺寸 getter 会立即反映新值。
   const systemInfo = getSystemInfo(wxApi)
+  const isDevtools = systemInfo.platform === 'devtools'
+  const windowHost = isDevtools && root.window && (typeof root.window === 'object' || typeof root.window === 'function')
+    ? root.window
+    : runtime
   const dimensions = {
     width: systemInfo.windowWidth || systemInfo.screenWidth || 375,
     height: systemInfo.windowHeight || systemInfo.screenHeight || 667,
@@ -74,11 +140,12 @@ export function installAdapter(options = {}) {
   }
   dimensions.createAudio = () => new AudioElement(wxApi)
 
-  const gameCanvas = options.canvas || runtime.canvas || root.canvas || createCanvas(wxApi, dimensions.width, dimensions.height)
+  const gameCanvas = options.canvas || runtime.canvas || root.canvas || windowHost.canvas || createCanvas(wxApi, dimensions.width, dimensions.height)
   decorateCanvas(gameCanvas, dimensions.width, dimensions.height)
-  const document = createDocument(wxApi, dimensions)
-  document.defaultView = runtime
+  let document = createDocument(wxApi, dimensions)
+  assignGlobal(document, 'defaultView', windowHost)
   // Phaser 的默认查询通常指向小游戏画布，而其余简单节点仍由模拟 document 提供。
+  document.elementFromPoint = () => gameCanvas
   document.getElementById = (id) => id === gameCanvas.id ? gameCanvas : null
   const originalQuerySelector = document.querySelector
   document.querySelector = (selector) => selector === 'canvas' || selector === `#${gameCanvas.id}`
@@ -88,12 +155,12 @@ export function installAdapter(options = {}) {
   document.getElementsByTagName = (name) => String(name).toLowerCase() === 'canvas'
     ? [gameCanvas]
     : String(name).toLowerCase() === 'head' ? [document.head] : String(name).toLowerCase() === 'body' ? [document.body] : []
-  document.documentElement.ontouchstart = null
-  document.documentElement.ontouchmove = null
-  document.documentElement.ontouchend = null
+  assignGlobal(document.documentElement, 'ontouchstart', null)
+  assignGlobal(document.documentElement, 'ontouchmove', null)
+  assignGlobal(document.documentElement, 'ontouchend', null)
 
   // 优先沿用运行时的帧调度；缺少时以约 60Hz 定时器提供兼容回退。
-  const rafHost = typeof root.requestAnimationFrame === 'function' ? root : wxApi
+  const rafHost = typeof windowHost.requestAnimationFrame === 'function' ? windowHost : wxApi
   const requestFrame = typeof rafHost.requestAnimationFrame === 'function'
     ? rafHost.requestAnimationFrame.bind(rafHost)
     : (callback) => root.setTimeout(() => callback(Date.now()), 16)
@@ -129,11 +196,12 @@ export function installAdapter(options = {}) {
     clear() { wxApi.clearStorageSync() }
   }
 
+  const timerHost = typeof windowHost.setTimeout === 'function' ? windowHost : root
   const windowProperties = {
-    window: runtime,
-    self: runtime,
-    top: runtime,
-    parent: runtime,
+    window: windowHost,
+    self: windowHost,
+    top: windowHost,
+    parent: windowHost,
     document,
     navigator,
     location: document.location,
@@ -165,10 +233,10 @@ export function installAdapter(options = {}) {
     cancelAnimationFrame: cancelFrame,
     focus: noop,
     blur: noop,
-    setTimeout: root.setTimeout.bind(root),
-    clearTimeout: root.clearTimeout.bind(root),
-    setInterval: root.setInterval.bind(root),
-    clearInterval: root.clearInterval.bind(root),
+    setTimeout: timerHost.setTimeout.bind(timerHost),
+    clearTimeout: timerHost.clearTimeout.bind(timerHost),
+    setInterval: timerHost.setInterval.bind(timerHost),
+    clearInterval: timerHost.clearInterval.bind(timerHost),
     addEventListener: runtime.addEventListener?.bind(runtime) || ((...args) => windowEvents.addEventListener(...args)),
     removeEventListener: runtime.removeEventListener?.bind(runtime) || ((...args) => windowEvents.removeEventListener(...args)),
     dispatchEvent: runtime.dispatchEvent?.bind(runtime) || ((...args) => windowEvents.dispatchEvent(...args))
@@ -181,11 +249,28 @@ export function installAdapter(options = {}) {
     windowProperties.WebGLRenderingContext = function WebGLRenderingContext() {}
   }
 
+  const globalTargets = [...new Set([runtime, root, windowHost])]
+  let documentInstalled = false
   for (const [key, value] of Object.entries(windowProperties)) {
-    assignGlobal(runtime, key, value)
-    if (root !== runtime) {
-      assignGlobal(root, key, value)
+    if (key === 'document') {
+      let installedDocument = null
+      for (const target of globalTargets) {
+        installedDocument = installDocument(target, installedDocument || value) || installedDocument
+      }
+      if (installedDocument) {
+        document = installedDocument
+        windowProperties.document = document
+        documentInstalled = true
+      }
+      continue
     }
+
+    for (const target of globalTargets) {
+      assignGlobal(target, key, value)
+    }
+  }
+  if (!documentInstalled) {
+    throw new Error('无法安装 document；请确认 GameGlobal、globalThis 或开发者工具 window 至少一个存在可写 document 对象。')
   }
   // 视口尺寸会改变，因此通过 getter 暴露共享状态，而不是固定安装初始数值。
   installProperty(runtime, 'innerWidth', { get: () => dimensions.width })
@@ -238,7 +323,7 @@ export function installAdapter(options = {}) {
     windowEvents.dispatchEvent(new AdapterEvent('blur', { detail: result }))
   })
 
-  const adapter = { window: runtime, document, canvas: gameCanvas, navigator, wx: wxApi }
+  const adapter = { window: windowHost, document, canvas: gameCanvas, navigator, wx: wxApi }
   runtime.__phaser4WechatAdapter = adapter
   runtime.__phaser4WechatAdapterInstalled = true
   return adapter

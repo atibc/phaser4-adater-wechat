@@ -72,11 +72,173 @@ test('安装 Phaser 全局对象并转发微信触摸事件', () => {
   assert.equal(root.window, root)
   assert.equal(root.document, adapter.document)
   assert.equal(adapter.document.readyState, 'complete')
+  assert.equal(adapter.document.elementFromPoint(12, 24), adapter.canvas)
   assert.equal(root.innerWidth, 400)
   assert.equal(resized, 1)
   assert.equal(adapter.window.innerWidth, 400)
   assert.equal(received.changedTouches[0].clientX, 12)
   assert.equal(received.target, adapter.canvas)
+})
+
+test('GameGlobal 与全局对象分离且 document 初始为空时仍安装 documentElement', () => {
+  const wx = createWx()
+  const runtime = {}
+  const root = createRoot(wx)
+  root.GameGlobal = runtime
+  Object.defineProperty(root, 'document', {
+    configurable: true,
+    get: () => undefined
+  })
+
+  const adapter = installAdapter({ wx, globalObject: root })
+
+  assert.equal(runtime.document, adapter.document)
+  assert.equal(root.document, adapter.document)
+  assert.ok(runtime.document.documentElement)
+  assert.ok('ontouchstart' in runtime.document.documentElement)
+})
+
+test('装饰只读 Node Canvas 时保留原生 nodeType 并补齐事件接口', () => {
+  const wx = createWx()
+  wx.createCanvas = () => {
+    const canvas = {
+      width: 1,
+      height: 1,
+      getContext: () => null
+    }
+    Object.defineProperty(canvas, 'nodeType', {
+      configurable: false,
+      get: () => 1
+    })
+    return canvas
+  }
+  const adapter = installAdapter({ wx, globalObject: createRoot(wx) })
+  let received = false
+
+  adapter.canvas.addEventListener('touchstart', () => { received = true })
+  adapter.canvas.dispatchEvent({ type: 'touchstart' })
+
+  assert.equal(adapter.canvas.nodeType, 1)
+  assert.equal(adapter.canvas.tagName, 'CANVAS')
+  assert.equal(received, true)
+})
+
+test('安装时保留微信全局对象中不可重定义的 top 属性', () => {
+  const wx = createWx()
+  const root = createRoot(wx)
+  const nativeTop = { hostProvided: true }
+  Object.defineProperty(root, 'top', {
+    configurable: false,
+    get: () => nativeTop
+  })
+
+  const adapter = installAdapter({ wx, globalObject: root })
+
+  assert.equal(root.top, nativeTop)
+  assert.equal(root.document, adapter.document)
+})
+
+test('GameGlobal 的 document 只读时回退到可写的全局对象', () => {
+  const wx = createWx()
+  const runtime = {}
+  Object.defineProperty(runtime, 'document', {
+    configurable: false,
+    get: () => undefined
+  })
+  const root = createRoot(wx)
+  root.GameGlobal = runtime
+
+  const adapter = installAdapter({ wx, globalObject: root })
+
+  assert.equal(root.document, adapter.document)
+  assert.equal(runtime.document, undefined)
+})
+
+test('document 全局属性只读但已有对象时补齐其 DOM 兼容接口', () => {
+  const wx = createWx()
+  const root = createRoot(wx)
+  const nativeDocument = {}
+  Object.defineProperty(root, 'document', {
+    configurable: false,
+    get: () => nativeDocument
+  })
+
+  const adapter = installAdapter({ wx, globalObject: root })
+
+  assert.equal(adapter.document, nativeDocument)
+  assert.ok(nativeDocument.documentElement)
+  assert.ok('ontouchstart' in nativeDocument.documentElement)
+  assert.equal(typeof nativeDocument.createElement, 'function')
+})
+
+test('devtools 中 GameGlobal 和 globalThis 的 document 只读时注入到 window', () => {
+  const wx = createWx()
+  wx.getSystemInfoSync = () => ({ platform: 'devtools' })
+  wx.getWindowInfo = () => ({ windowWidth: 390, windowHeight: 844, pixelRatio: 3 })
+  const runtime = {}
+  const root = createRoot(wx)
+  const windowHost = { setTimeout, clearTimeout, setInterval, clearInterval }
+  root.GameGlobal = runtime
+  root.window = windowHost
+  for (const target of [runtime, root]) {
+    Object.defineProperty(target, 'document', {
+      configurable: false,
+      get: () => undefined
+    })
+  }
+
+  const adapter = installAdapter({ wx, globalObject: root })
+
+  assert.equal(windowHost.document, adapter.document)
+  assert.ok('ontouchstart' in windowHost.document.documentElement)
+  assert.equal(adapter.window, windowHost)
+})
+
+test('WebGL1 VAO 扩展映射为 Phaser 4 的 WebGL2 方法名', () => {
+  const wx = createWx()
+  const calls = []
+  const extension = {
+    bindVertexArrayOES: (vao) => calls.push(['bind', vao]),
+    createVertexArrayOES: () => 'vao',
+    deleteVertexArrayOES: (vao) => calls.push(['delete', vao]),
+    isVertexArrayOES: (vao) => vao === 'vao'
+  }
+  const gl = {
+    getExtension: (name) => name === 'OES_vertex_array_object' ? extension : null
+  }
+  wx.createCanvas = () => ({
+    width: 1,
+    height: 1,
+    getContext: (type) => type === 'webgl' ? gl : null
+  })
+
+  const adapter = installAdapter({ wx, globalObject: createRoot(wx) })
+  const context = adapter.canvas.getContext('webgl')
+
+  context.bindVertexArray(null)
+  const vao = context.createVertexArray()
+  context.deleteVertexArray(vao)
+  assert.equal(context, gl)
+  assert.deepEqual(calls, [['bind', null], ['delete', 'vao']])
+  assert.equal(context.isVertexArray(vao), true)
+})
+
+test('缺少 WebGL VAO 扩展时仍提供可调用的安全回退方法', () => {
+  const wx = createWx()
+  const gl = { getExtension: () => null }
+  wx.createCanvas = () => ({
+    width: 1,
+    height: 1,
+    getContext: (type) => type === 'webgl' ? gl : null
+  })
+
+  const adapter = installAdapter({ wx, globalObject: createRoot(wx) })
+  const context = adapter.canvas.getContext('webgl')
+
+  assert.equal(context.bindVertexArray(null), undefined)
+  assert.equal(context.createVertexArray(), null)
+  assert.equal(context.deleteVertexArray(null), undefined)
+  assert.equal(context.isVertexArray(null), false)
 })
 
 test('XHR 适配器转发请求参数和响应事件', () => {
